@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#07111f">
+<title>NEON RACER — Gece Yarışı</title>
+<style>
+:root{--cyan:#37e6ff;--pink:#ff3f91;--gold:#ffd166}
+*{box-sizing:border-box} html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#06101d;color:#fff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;touch-action:none}
+body{display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 10%,#142c48 0%,#07111f 55%,#030811 100%)}
+#game{position:relative;width:min(100vw,56.25vh);height:min(100vh,177.78vw);max-width:520px;max-height:920px;overflow:hidden;background:#081521;box-shadow:0 0 55px #00d9ff20;border:1px solid #24445c}
+canvas{width:100%;height:100%;display:block}
+.hud{position:absolute;inset:0 0 auto;display:flex;justify-content:space-between;padding:14px 15px;pointer-events:none;text-shadow:0 2px 8px #000}
+.pill{background:#071321c9;border:1px solid #4adfff55;border-radius:14px;padding:7px 11px;backdrop-filter:blur(8px);font-weight:800;font-size:12px;letter-spacing:.7px}
+.pill strong{display:block;font-size:19px;color:var(--cyan);line-height:1.2}
+#center{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(#06101dbb,#06101de8);padding:25px;text-align:center}
+.panel{width:100%;max-width:390px;background:linear-gradient(145deg,#132b43ee,#081421f2);border:1px solid #43dcff66;border-radius:24px;padding:25px 21px;box-shadow:0 0 50px #00cfff20}
+.logo{font-size:clamp(32px,9vw,48px);font-weight:1000;letter-spacing:2px;line-height:1;color:#fff;text-shadow:0 0 18px #21dfff}
+.logo span{color:var(--pink)}
+.sub{color:#b7d2e6;font-size:13px;margin:12px 0 20px;line-height:1.5}
+button{border:0;border-radius:14px;padding:13px 19px;font-weight:900;font-size:15px;color:#06101d;background:linear-gradient(100deg,var(--cyan),#9af7ff);box-shadow:0 5px 0 #168ba1;cursor:pointer}
+button:active{transform:translateY(3px);box-shadow:0 2px 0 #168ba1}
+.small{font-size:11px;color:#91adc2;margin-top:16px;line-height:1.5}
+#controls{position:absolute;bottom:18px;left:0;right:0;display:flex;justify-content:space-between;padding:0 18px;pointer-events:none}
+.pad{display:flex;gap:12px;pointer-events:auto}
+.ctrl{width:66px;height:62px;border-radius:18px;background:#081a2acc;border:1px solid #6ceaff88;color:#fff;font-size:25px;box-shadow:0 5px 0 #06101d;display:grid;place-items:center;user-select:none}
+.ctrl.gas{background:#ff3f9133;border-color:#ff7ab2aa;color:#ff8fbd}
+#toast{position:absolute;top:75px;left:50%;transform:translateX(-50%);background:#071321dd;border:1px solid #ffdf7a88;border-radius:20px;padding:8px 14px;font-weight:800;font-size:12px;display:none;white-space:nowrap}
+@media(min-width:700px){#game{border-radius:20px}}
+</style>
+</head>
+<body>
+<div id="game">
+<canvas id="c" width="480" height="850"></canvas>
+<div class="hud">
+ <div class="pill">HIZ<strong id="speed">0 km/h</strong></div>
+ <div class="pill">SKOR<strong id="score">0</strong></div>
+ <div class="pill">REKOR<strong id="best">0</strong></div>
+</div>
+<div id="toast">YAKLAŞTIN! + PUAN</div>
+<div id="controls">
+ <div class="pad"><div class="ctrl" id="left">◀</div><div class="ctrl" id="right">▶</div></div>
+ <div class="pad"><div class="ctrl gas" id="brake">▼</div><div class="ctrl gas" id="gas">▲</div></div>
+</div>
+<div id="center">
+ <div class="panel">
+  <div class="logo">NEON <span>RACER</span></div>
+  <div class="sub">GECE ŞEHRİNDE SINIRLARI ZORLA.<br>Arabaların arasından sıyrıl, rekorunu kır!</div>
+  <button id="start">YARIŞA BAŞLA</button>
+  <div class="small">◀ ▶ Direksiyon &nbsp; • &nbsp; ▲ Gaz &nbsp; • &nbsp; ▼ Fren<br>Bilgisayarda A / D veya ← / → tuşları da çalışır.</div>
+ </div>
+</div>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('c'),ctx=canvas.getContext('2d');
+const W=480,H=850, road={x:66,w:348}, lanes=[124,240,356];
+let state='menu',player,traffic,particles,score,best=+(localStorage.getItem('neonBest')||0),speed,spawn,roadOffset,last=0,keys={},touch={},shake=0;
+document.getElementById('best').textContent=best;
+const $=id=>document.getElementById(id);
+function reset(){player={x:240,y:690,w:48,h:82,tilt:0};traffic=[];particles=[];score=0;speed=260;spawn=0;roadOffset=0;shake=0}
+function rounded(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
+function car(x,y,w,h,color,enemy=false){
+ ctx.save();ctx.translate(x,y);
+ // glow and shadow
+ ctx.shadowColor=color;ctx.shadowBlur=enemy?10:18;
+ ctx.fillStyle='#02070d';rounded(-w/2+3,-h/2+5,w,h,11);ctx.fill();
+ ctx.shadowBlur=0;
+ ctx.fillStyle=color;rounded(-w/2,-h/2,w,h,11);ctx.fill();
+ // windows
+ ctx.fillStyle=enemy?'#142c40':'#102e49';rounded(-w*.34,-h*.25,w*.68,h*.34,7);ctx.fill();
+ ctx.fillStyle='#8deeff88';ctx.fillRect(-w*.29,-h*.19,w*.58,3);
+ ctx.fillStyle=enemy?'#ffdf91':'#d8fbff';ctx.fillRect(-w*.34,h*.28,w*.18,5);ctx.fillRect(w*.16,h*.28,w*.18,5);
+ ctx.fillStyle='#ff365f';ctx.fillRect(-w*.37,-h*.43,w*.2,5);ctx.fillRect(w*.17,-h*.43,w*.2,5);
+ ctx.fillStyle='#18212b';ctx.fillRect(-w*.58,-h*.29,5,17);ctx.fillRect(w*.53,-h*.29,5,17);ctx.fillRect(-w*.58,h*.2,5,17);ctx.fillRect(w*.53,h*.2,5,17);
+ ctx.restore();
+}
+function background(dt){
+ ctx.fillStyle='#071b20';ctx.fillRect(0,0,W,H);
+ // city lights / grass
+ for(let i=0;i<18;i++){let y=((i*59+roadOffset*.55)%H);ctx.fillStyle=i%2?'#0d302b':'#102a31';ctx.fillRect(0,y,54,26);ctx.fillRect(426,y,54,26);ctx.fillStyle='#2be0df';ctx.globalAlpha=.35;ctx.fillRect(20+(i%3)*10,y+6,3,3);ctx.fillRect(440+(i%3)*8,y+12,3,3);ctx.globalAlpha=1}
+ // road
+ ctx.fillStyle='#252d39';ctx.fillRect(road.x,0,road.w,H);
+ ctx.fillStyle='#d7e7ef';ctx.fillRect(road.x,0,5,H);ctx.fillRect(road.x+road.w-5,0,5,H);
+ ctx.fillStyle='#596575';ctx.fillRect(road.x+10,0,2,H);ctx.fillRect(road.x+road.w-12,0,2,H);
+ for(let y=-70+(roadOffset%100);y<H;y+=100){ctx.fillStyle='#d9e3e9';ctx.fillRect(road.x+road.w/3-2,y,4,52);ctx.fillRect(road.x+2*road.w/3-2,y,4,52)}
+ // roadside neon posts
+ for(let y=-40+(roadOffset%140);y<H;y+=140){ctx.fillStyle='#ff3f91';ctx.shadowColor='#ff3f91';ctx.shadowBlur=13;ctx.fillRect(48,y,5,28);ctx.fillRect(427,y+55,5,28);ctx.shadowBlur=0}
+}
+function spawnCar(){
+ let lane=Math.floor(Math.random()*3),x=lanes[lane],colors=['#ff4f6d','#ffc857','#8b75ff','#47d7a1','#e7edf4'];
+ traffic.push({x,y:-100,w:46,h:78,color:colors[Math.floor(Math.random()*colors.length)],v:Math.random()*100+70,lane,passed:false});
+}
+function draw(){
+ ctx.save();if(shake>0)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+ background(0);
+ traffic.forEach(t=>car(t.x,t.y,t.w,t.h,t.color,true));
+ if(player)car(player.x,player.y,player.w,player.h,'#24dfff');
+ particles.forEach(p=>{ctx.globalAlpha=p.life;ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,p.s,p.s);ctx.globalAlpha=1});
+ ctx.restore();
+}
+function endGame(){state='over';shake=12;best=Math.max(best,Math.floor(score));localStorage.setItem('neonBest',best);$('best').textContent=best;
+ $('center').style.display='flex';$('center').innerHTML=`<div class="panel"><div class="logo">YARIŞ <span>BİTTİ</span></div><div class="sub">Güzel sürdün! Bir tur daha denemeye ne dersin?<br><br><b style="font-size:28px;color:#37e6ff">${Math.floor(score)}</b><br>TOPLAM SKOR</div><button id="again">TEKRAR YARIŞ</button><div class="small">En iyi skorun: ${best}</div></div>`;$('again').onclick=start}
+function start(){reset();state='play';$('center').style.display='none';last=performance.now();requestAnimationFrame(loop)}
+function loop(now){if(state!=='play')return;let dt=Math.min((now-last)/1000,.04);last=now;
+ let steer=(keys.ArrowLeft||keys.a||touch.left?-1:0)+(keys.ArrowRight||keys.d||touch.right?1:0);
+ let accel=keys.ArrowUp||keys.w||touch.gas,brake=keys.ArrowDown||keys.s||touch.brake;
+ speed=Math.max(150,Math.min(520,speed+(accel?230:brake?-330:35)*dt));
+ player.x+=steer*(300+speed*.28)*dt;player.x=Math.max(road.x+34,Math.min(road.x+road.w-34,player.x));player.tilt+=(steer*.16-player.tilt)*dt*8;
+ roadOffset+=speed*dt;score+=speed*dt*.035;
+ spawn-=dt;if(spawn<=0){spawnCar();spawn=Math.max(.48,1.15-score/5000)+Math.random()*.35}
+ traffic.forEach(t=>{t.y+=(speed-t.v)*dt+130*dt;if(!t.passed&&t.y>player.y+55){t.passed=true;score+=100;showToast()}});
+ traffic=traffic.filter(t=>t.y<H+100);
+ for(let t of traffic){if(Math.abs(t.x-player.x)<39&&Math.abs(t.y-player.y)<68){endGame();draw();return}}
+ $('speed').textContent=Math.round(speed/2.2)+' km/h';$('score').textContent=Math.floor(score);
+ particles=particles.filter(p=>p.life>0);particles.forEach(p=>{p.y+=p.v*dt;p.life-=dt});
+ shake=Math.max(0,shake-dt*30);draw();requestAnimationFrame(loop)}
+let toastTimer;function showToast(){$('toast').style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').style.display='none',550)}
+function bind(id,name){let el=$(id);el.addEventListener('pointerdown',e=>{e.preventDefault();touch[name]=true;el.setPointerCapture(e.pointerId)});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>el.addEventListener(ev,e=>{touch[name]=false}))}
+bind('left','left');bind('right','right');bind('gas','gas');bind('brake','brake');
+window.addEventListener('keydown',e=>{keys[e.key]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault()});
+window.addEventListener('keyup',e=>keys[e.key]=false);
+$('start').onclick=start;
+reset();draw();
+})();
+</script>
+</body></html>
